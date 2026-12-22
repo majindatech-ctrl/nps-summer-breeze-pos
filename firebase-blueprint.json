@@ -1,0 +1,769 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "POS workspace configuration for NPS SUMMERBREEZE restaurant.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "restaurantName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "taxRate": {
+          "type": "number"
+        },
+        "categories": {
+          "type": "array"
+        },
+        "hiddenProductIds": {
+          "type": "array"
+        },
+        "hiddenStaffIds": {
+          "type": "array"
+        },
+        "hiddenSupplierIds": {
+          "type": "array"
+        },
+        "hiddenIngredientIds": {
+          "type": "array"
+        },
+        "hiddenRecipeIds": {
+          "type": "array"
+        },
+        "hiddenTableIds": {
+          "type": "array"
+        },
+        "floorAreasJson": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "reservationPolicyJson": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "adminAccessJson": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "restaurantName", "taxRate", "createdAt", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Custom or edited menu product in the NPS SUMMERBREEZE catalog.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "price": {
+          "type": "number"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "imageKey": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "prepMinutes": {
+          "type": "number"
+        },
+        "portionSize": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "portionsYield": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "description", "category", "price", "available", "imageKey", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Completed or active restaurant POS order.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "tableOrCustomer": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["Dine-In", "Takeout", "Patio"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Cash", "Card", "EFT", "SnapScan"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Preparing", "Completed", "Voided"]
+        },
+        "items": {
+          "type": "array"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "discount": {
+          "type": "number"
+        },
+        "tax": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderNumber",
+        "tableOrCustomer",
+        "orderType",
+        "paymentMethod",
+        "status",
+        "items",
+        "subtotal",
+        "discount",
+        "tax",
+        "total",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Restaurant staff member profile with role and hashed 4-digit PIN.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Admin", "Manager", "Supervisor", "Cashier", "Waiter", "Chef", "Kitchen", "Barman", "Reception", "Gate", "HR", "Buyer", "Cleaner", "Driver", "Receiving"]
+        },
+        "pinHash": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "role", "pinHash", "active", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Restaurant ingredient supplier contact and delivery profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "contactName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "contactName", "phone", "email", "address", "createdAt", "updatedAt"]
+    },
+    "Ingredient": {
+      "title": "Ingredient",
+      "description": "Raw kitchen product/ingredient tracked in kg, g, L, ml, or units with low-stock threshold.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "baseUnit": {
+          "type": "string",
+          "enum": ["kg", "g", "L", "ml", "units"]
+        },
+        "stockQty": {
+          "type": "number"
+        },
+        "lowStockThreshold": {
+          "type": "number"
+        },
+        "costPerUnit": {
+          "type": "number"
+        },
+        "supplierId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "description", "category", "baseUnit", "stockQty", "lowStockThreshold", "costPerUnit", "supplierId", "createdAt", "updatedAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Bill of materials linking a menu product to raw ingredient quantities.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "productName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "items": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "productId", "productName", "items", "createdAt", "updatedAt"]
+    },
+    "Grv": {
+      "title": "Grv",
+      "description": "Goods Received Voucher recording incoming stock from a supplier.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grvNumber": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "supplierId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "supplierName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "receivedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "items": {
+          "type": "array"
+        },
+        "totalCost": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "grvNumber", "supplierId", "supplierName", "invoiceNumber", "receivedDate", "notes", "items", "totalCost", "createdAt", "updatedAt"]
+    },
+    "RestaurantTable": {
+      "title": "RestaurantTable",
+      "description": "Visual floor plan table with zone, seats, status, coordinates, and active occupancy metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tableNumber": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "area": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "seats": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Free", "Occupied", "Booked", "Cleaning", "Available", "Reserved", "Pending Payment", "Out of Service"]
+        },
+        "locationNote": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "waiterName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "occupiedSinceIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "activeOrderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activeOrderTotal": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "tableNumber", "area", "seats", "status", "locationNote", "x", "y", "occupiedSinceIso", "activeOrderId", "activeOrderTotal", "createdAt", "updatedAt"]
+    },
+    "TableBooking": {
+      "title": "TableBooking",
+      "description": "Customer table reservation linked to a floor plan table with double-booking and audit fields.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tableId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "tableNumber": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "area": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "partySize": {
+          "type": "number"
+        },
+        "bookedBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "cancelReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "moveReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "movedFromTableNumber": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "depositAmount": {
+          "type": "number"
+        },
+        "depositApplied": {
+          "type": "boolean"
+        },
+        "referenceCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["online", "qr", "staff"]
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "depositRequired": {
+          "type": "number"
+        },
+        "depositPaid": {
+          "type": "number"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["not_required", "pending", "verified_paid", "failed", "expired", "refunded", "partially_refunded"]
+        },
+        "paymentReference": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "holdExpiresAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "metaJson": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Payment", "Reserved", "Arrived", "Cancelled", "No-show", "Confirmed", "Seated", "Completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "tableId", "tableNumber", "area", "customerName", "phone", "date", "time", "partySize", "status", "createdAt", "updatedAt"]
+    },
+    "TableHold": {
+      "title": "TableHold",
+      "description": "Transactional slot lock preventing concurrent double bookings for a table, date, and time.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "tableId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["pending_payment", "active", "released"] },
+        "expiresAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "bookingId", "tableId", "date", "time", "status", "expiresAtIso", "createdAt", "updatedAt"]
+    },
+    "RoomState": {
+      "title": "RoomState",
+      "description": "Synced BNB room snapshot including status, guest, price, capacity, and booking metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomJson": { "type": "string", "maxLength": 32768 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "roomJson", "createdAt", "updatedAt"]
+    },
+    "CashUpRecord": {
+      "title": "CashUpRecord",
+      "description": "Synced department cash-up submission with expected, counted, differences, and clearance status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessDate": { "type": "string", "maxLength": 16 },
+        "department": { "type": "string", "enum": ["cashier", "waiter", "barman", "rooms", "gate"] },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Pending", "Cleared"] },
+        "payloadJson": { "type": "string", "maxLength": 16384 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessDate", "department", "staffName", "status", "payloadJson", "createdAt", "updatedAt"]
+    },
+    "LockedDay": {
+      "title": "LockedDay",
+      "description": "End-of-day lock record preventing edits to a closed business date.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessDate": { "type": "string", "maxLength": 16 },
+        "lockedBy": { "type": "string", "maxLength": 80 },
+        "payloadJson": { "type": "string", "maxLength": 4096 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessDate", "lockedBy", "payloadJson", "createdAt", "updatedAt"]
+    },
+    "DeviceConfig": {
+      "title": "DeviceConfig",
+      "description": "Registered terminal/device locked to a specific interface mode by Admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceName": { "type": "string", "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["unrestricted", "till", "waiter", "bar", "kitchen", "reception", "back_office"] },
+        "lockedBy": { "type": "string", "maxLength": 80 },
+        "lastStaffName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deviceName", "mode", "lockedBy", "createdAt", "updatedAt"]
+    },
+    "ActiveSession": {
+      "title": "ActiveSession",
+      "description": "Single active session record per staff member across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "staffRole": { "type": "string", "maxLength": 40 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "deviceName": { "type": "string", "maxLength": 80 },
+        "loginAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "staffId", "staffName", "staffRole", "sessionId", "deviceId", "deviceName", "loginAtIso", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Append-only audit trail for logins, sales, voids, discounts, cash-up, stock changes, overrides, and device setup.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actionType": { "type": "string", "enum": ["login", "logout", "session_replaced", "sale", "void", "discount", "cash_up", "stock", "override", "device"] },
+        "actorName": { "type": "string", "maxLength": 80 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "approvedBy": { "type": "string", "maxLength": 80 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "deviceName": { "type": "string", "maxLength": 80 },
+        "deviceMode": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 320 },
+        "amount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "actionType", "actorName", "actorRole", "deviceId", "deviceName", "deviceMode", "summary", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{userId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "POS workspace settings, categories, and hidden default item IDs owned by the authenticated staff member."
+    },
+    "/workspaces/{userId}/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Custom or edited restaurant menu items belonging to the workspace."
+    },
+    "/workspaces/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Restaurant POS orders belonging to the workspace."
+    },
+    "/workspaces/{userId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Staff accounts with roles and hashed PINs belonging to the workspace."
+    },
+    "/workspaces/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Suppliers providing raw ingredients to the restaurant."
+    },
+    "/workspaces/{userId}/ingredients/{ingredientId}": {
+      "schema": { "$ref": "#/entities/Ingredient" },
+      "description": "Raw kitchen ingredients with current stock levels and low-stock thresholds."
+    },
+    "/workspaces/{userId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Bill of materials recipes mapping menu products to raw ingredients."
+    },
+    "/workspaces/{userId}/grvs/{grvId}": {
+      "schema": { "$ref": "#/entities/Grv" },
+      "description": "Goods Received Vouchers increasing ingredient stock from supplier invoices."
+    },
+    "/workspaces/{userId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/RestaurantTable" },
+      "description": "Floor map tables with coordinates, area, seats, status, and occupancy data."
+    },
+    "/workspaces/{userId}/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/TableBooking" },
+      "description": "Customer table reservations linked to floor map tables."
+    },
+    "/workspaces/{userId}/tableHolds/{holdId}": {
+      "schema": { "$ref": "#/entities/TableHold" },
+      "description": "Atomic table reservation slot locks preventing concurrent double bookings."
+    },
+    "/workspaces/{userId}/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/RoomState" },
+      "description": "BNB rooms live-synced across all connected devices."
+    },
+    "/workspaces/{userId}/cashUps/{cashUpId}": {
+      "schema": { "$ref": "#/entities/CashUpRecord" },
+      "description": "Department cash-up submissions live-synced across devices."
+    },
+    "/workspaces/{userId}/lockedDays/{dateId}": {
+      "schema": { "$ref": "#/entities/LockedDay" },
+      "description": "End-of-day lock records preventing further edits to closed dates."
+    },
+    "/workspaces/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceConfig" },
+      "description": "Registered terminal devices and their Admin-locked interface modes."
+    },
+    "/workspaces/{userId}/sessions/{staffId}": {
+      "schema": { "$ref": "#/entities/ActiveSession" },
+      "description": "One active session per staff user across all devices."
+    },
+    "/workspaces/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only audit trail for logins, sales, voids, discounts, cash-up, stock, overrides, and device changes."
+    }
+  }
+}

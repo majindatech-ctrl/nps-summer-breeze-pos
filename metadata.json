@@ -1,0 +1,6 @@
+{
+  "name": "NPS SUMMERBREEZE POS",
+  "description": "Point of Sale register and order management system for NPS SUMMERBREEZE restaurant, responsive on phone and laptop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
