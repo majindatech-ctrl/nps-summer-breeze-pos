@@ -95,6 +95,7 @@ import {
   DevSystemSection,
   Download,
 } from './DeveloperConsoleSections';
+import { ServerBackupPanel } from './ServerBackupPanel';
 import { SplashScreen } from './SplashScreen';
 
 interface DeveloperConsoleModalProps {
@@ -152,6 +153,11 @@ interface DeveloperConsoleModalProps {
     }
   ) => void | Promise<void>;
   onRestoreFullBackup?: () => void;
+  migrationSnapshot?: {
+    categories: string[];
+    products: import('../types/pos').Product[];
+    orders: import('../types/pos').PosOrder[];
+  };
 }
 
 type DevTab =
@@ -208,6 +214,7 @@ export const DeveloperConsoleModal: React.FC<DeveloperConsoleModalProps> = ({
   onAddStaff,
   onUpdateStaff,
   onRestoreFullBackup,
+  migrationSnapshot,
 }) => {
   const effectiveAdminAccessStore = adminAccessStore ?? readAdminAccessStore();
   const [stage, setStage] = useState<DevStage>('login');
@@ -1036,28 +1043,35 @@ export const DeveloperConsoleModal: React.FC<DeveloperConsoleModalProps> = ({
                 />
               )}
 
-              {/* 3. DEVICES / NETWORK */}
+              {/* 3. DEVICES / NETWORK & LOCAL SERVER */}
               {activeTab === 'devices' && (
-                <DevDevicesSection
-                  networkConfig={networkConfig}
-                  deviceConfig={
-                    deviceConfig || {
-                      deviceId: 'local',
-                      deviceName: 'Current Terminal',
-                      mode: 'unrestricted',
-                      lockedBy: 'Developer',
-                      updatedAtIso: new Date().toISOString(),
+                <div className="space-y-4">
+                  <ServerBackupPanel
+                    migrationSnapshot={migrationSnapshot}
+                    onAudit={(summary) => onAuditDeveloperEvent('device', summary)}
+                    onFlash={flashMsg}
+                  />
+                  <DevDevicesSection
+                    networkConfig={networkConfig}
+                    deviceConfig={
+                      deviceConfig || {
+                        deviceId: 'local',
+                        deviceName: 'Current Terminal',
+                        mode: 'unrestricted',
+                        lockedBy: 'Developer',
+                        updatedAtIso: new Date().toISOString(),
+                      }
                     }
-                  }
-                  connectedDevices={connectedDevices}
-                  onSaveNetworkConfig={(next) => {
-                    setNetworkConfig(next);
-                    saveDevNetworkConfig(next);
-                  }}
-                  onUpdateDeviceConfig={(next) => onUpdateDeviceConfig?.(next)}
-                  onAudit={(summary) => onAuditDeveloperEvent('device', summary)}
-                  onFlash={flashMsg}
-                />
+                    connectedDevices={connectedDevices}
+                    onSaveNetworkConfig={(next) => {
+                      setNetworkConfig(next);
+                      saveDevNetworkConfig(next);
+                    }}
+                    onUpdateDeviceConfig={(next) => onUpdateDeviceConfig?.(next)}
+                    onAudit={(summary) => onAuditDeveloperEvent('device', summary)}
+                    onFlash={flashMsg}
+                  />
+                </div>
               )}
 
               {/* 4. PRINTERS */}

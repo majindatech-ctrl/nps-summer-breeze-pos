@@ -244,6 +244,28 @@ import { LicenseView } from './components/LicenseView';
 import { SplashScreen } from './components/SplashScreen';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { DeviceRoleModal } from './components/DeviceRoleModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import {
+  CentralServerHealth,
+  centralMutateOrQueue,
+  centralRequestQrBill,
+  centralServerLogout,
+  centralSubmitPublicQrOrder,
+  centralSyncAdminMatrix,
+  centralSyncOrderCreate,
+  centralSyncOrderPatch,
+  checkCentralServerHealth,
+  fetchCentralBootstrap,
+  fetchPublicQrMenu,
+  flushCentralSyncQueue,
+  getCentralBearerToken,
+  readCentralSyncQueue,
+} from './utils/centralServerClient';
+import {
+  connectPosSocket,
+  disconnectPosSocket,
+  refreshSocketSubscriptions,
+} from './utils/socketClient';
 import {
   SettingsAutoLockPanel,
   SettingsBackupPanel,
@@ -710,6 +732,7 @@ export default function App() {
     readJsonOrFallback(LOCAL_AUDIT_LOGS_STORAGE_KEY, [])
   );
   const [sessionNotice, setSessionNotice] = useState<string>('');
+  const [liveEventToast, setLiveEventToast] = useState<string>('');
   const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -742,6 +765,9 @@ export default function App() {
   const [deviceRole, setDeviceRole] = useState<DeviceRoleType | null>(
     () => readLocalDeviceRole()?.role ?? null
   );
+  const [serverHealth, setServerHealth] = useState<CentralServerHealth | null>(null);
+  const [socketConnected, setSocketConnected] = useState<boolean>(false);
+  const [centralQueueCount, setCentralQueueCount] = useState<number>(0);
   const offlineHydratedRef = useRef<boolean>(false);
   const localSessionIdRef = useRef<string | null>(null);
   const currentStaffRef = useRef<StaffMember | null>(null);
@@ -2930,25 +2956,279 @@ export default function App() {
   );
 
   const handleFlushOfflineQueue = useCallback(async () => {
-    if (!cloudSyncActive || !user || isFlushingQueue) return;
+    if (isFlushingQueue) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (readOfflineQueue().length === 0) {
-      setPendingQueueCount(0);
-      return;
-    }
     setIsFlushingQueue(true);
     try {
-      const result = await flushOfflineQueue(db, user.uid);
-      setPendingQueueCount(result.remainingCount);
+      if (cloudSyncActive && user && readOfflineQueue().length > 0) {
+        const result = await flushOfflineQueue(db, user.uid);
+        setPendingQueueCount(result.remainingCount);
+      } else if (readOfflineQueue().length === 0) {
+        setPendingQueueCount(0);
+      }
+      if (getCentralBearerToken()) {
+        const centralRes = await flushCentralSyncQueue();
+        setCentralQueueCount(centralRes.remaining);
+      } else {
+        const q = await readCentralSyncQueue();
+        setCentralQueueCount(q.length);
+      }
     } finally {
       setIsFlushingQueue(false);
     }
   }, [cloudSyncActive, isFlushingQueue, user]);
 
+  // Poll Central Local Server health + connect Socket.IO real-time hub
+  useEffect(() => {
+    let active = true;
+    const refreshHealth = async () => {
+      const h = await checkCentralServerHealth();
+      if (active) setServerHealth(h);
+      const q = await readCentralSyncQueue();
+      if (active) setCentralQueueCount(q.length);
+    };
+    void refreshHealth();
+    const healthTimer = window.setInterval(() => void refreshHealth(), 30000);
+
+    const showLiveToast = (message: string) => {
+      if (!active) return;
+      setLiveEventToast(message);
+      window.setTimeout(() => {
+        if (active) setLiveEventToast((prev) => (prev === message ? '' : prev));
+      }, 6500);
+    };
+
+    const onBootstrapRefresh = () => {
+      if (!getCentralBearerToken()) return;
+      void fetchCentralBootstrap().then((boot) => {
+        if (!boot || !active) return;
+        if (Array.isArray(boot.products)) setProducts(boot.products as Product[]);
+        if (Array.isArray(boot.ingredients)) setIngredients(boot.ingredients as Ingredient[]);
+        if (Array.isArray(boot.tables)) setTables(boot.tables as RestaurantTable[]);
+        if (Array.isArray(boot.bnbRooms)) setBnbRooms(boot.bnbRooms as BnbRoom[]);
+        if (Array.isArray(boot.bookings)) setBookings(boot.bookings as TableBooking[]);
+      });
+    };
+
+    const sock = connectPosSocket({
+      token: getCentralBearerToken() || undefined,
+      onConnect: () => {
+        if (active) setSocketConnected(true);
+        if (getCentralBearerToken()) {
+          void flushCentralSyncQueue()
+            .then((r) => {
+              if (active) setCentralQueueCount(r.remaining);
+            })
+            .finally(() => {
+              onBootstrapRefresh();
+            });
+        }
+      },
+      onDisconnect: () => {
+        if (active) setSocketConnected(false);
+      },
+    });
+
+    const onOrderCreated = (incoming: PosOrder) => {
+      if (!incoming?.id) return;
+      setOrders((prev) =>
+        prev.some((o) => o.id === incoming.id) ? prev : [incoming, ...prev]
+      );
+    };
+    const onOrderUpdated = (incoming: PosOrder) => {
+      if (!incoming?.id) return;
+      setOrders((prev) =>
+        prev.some((o) => o.id === incoming.id)
+          ? prev.map((o) => (o.id === incoming.id ? { ...o, ...incoming, synced: true, syncStatus: 'Synced' } : o))
+          : [incoming, ...prev]
+      );
+    };
+    const onOrderModified = (incoming: PosOrder) => {
+      onOrderUpdated(incoming);
+      if (incoming?.orderNumber) {
+        showLiveToast(
+          `Order #${incoming.orderNumber} (${incoming.tableOrCustomer || 'Table'}) updated — Round ${incoming.currentRound || 1}`
+        );
+      }
+    };
+    const onBillRequested = (payload: {
+      orderId?: string;
+      orderNumber?: string;
+      tableOrCustomer?: string;
+      balanceDue?: number;
+      requestedBy?: string;
+      source?: string;
+    }) => {
+      if (payload?.tableOrCustomer || payload?.orderId) {
+        setTables((prev) =>
+          prev.map((t) =>
+            (payload.orderId && t.activeOrderId === payload.orderId) ||
+            (payload.tableOrCustomer &&
+              t.tableNumber.toLowerCase() === payload.tableOrCustomer.toLowerCase())
+              ? { ...t, status: 'Pending Payment' }
+              : t
+          )
+        );
+      }
+      const who = payload?.source === 'qr_customer' ? 'QR Guest' : payload?.requestedBy || 'Waiter';
+      showLiveToast(
+        `Bill requested by ${who}: ${payload?.tableOrCustomer || 'Table'} (#${payload?.orderNumber || ''})`
+      );
+    };
+    const onPaymentCompleted = (payload: {
+      orderNumber?: string;
+      tableOrCustomer?: string;
+      amount?: number;
+      method?: string;
+    }) => {
+      const amt = typeof payload?.amount === 'number' ? `R${payload.amount.toFixed(2)}` : '';
+      showLiveToast(
+        `Payment received ${amt} (${payload?.method || 'Paid'}) — ${payload?.tableOrCustomer || ''} #${payload?.orderNumber || ''}`.trim()
+      );
+    };
+    const onTableUpdated = (incoming: Partial<RestaurantTable> & { id?: string; deleted?: boolean; areaName?: string }) => {
+      if (!incoming?.id) return;
+      if (incoming.deleted) {
+        setTables((prev) => prev.filter((t) => t.id !== incoming.id));
+        return;
+      }
+      setTables((prev) =>
+        prev.map((t) =>
+          t.id === incoming.id
+            ? {
+                ...t,
+                ...(incoming.status !== undefined ? { status: incoming.status } : {}),
+                ...(incoming.areaName !== undefined ? { area: incoming.areaName } : {}),
+                ...(incoming.area !== undefined ? { area: incoming.area } : {}),
+                ...(incoming.waiterName !== undefined ? { waiterName: incoming.waiterName || undefined } : {}),
+                ...(incoming.activeOrderId !== undefined ? { activeOrderId: incoming.activeOrderId || undefined } : {}),
+                ...(incoming.activeOrderTotal !== undefined ? { activeOrderTotal: incoming.activeOrderTotal ?? undefined } : {}),
+                ...(incoming.x !== undefined ? { x: incoming.x } : {}),
+                ...(incoming.y !== undefined ? { y: incoming.y } : {}),
+              }
+            : t
+        )
+      );
+    };
+    const onPermissionsUpdated = (nextStore: AdminAccessStore) => {
+      if (nextStore && nextStore.users) {
+        setAdminAccessStore(nextStore);
+        saveAdminAccessStore(nextStore);
+      }
+    };
+
+    sock.on('order:created', onOrderCreated);
+    sock.on('order:updated', onOrderUpdated);
+    sock.on('order:modified', onOrderModified);
+    sock.on('order:settled', onOrderUpdated);
+    sock.on('order:bill_requested', onBillRequested);
+    sock.on('payment:completed', onPaymentCompleted);
+    sock.on('kitchen:ticket', onOrderUpdated);
+    sock.on('bar:ticket', onOrderUpdated);
+    sock.on('table:updated', onTableUpdated);
+    sock.on('permissions:updated', onPermissionsUpdated);
+    sock.on('menu:updated', onBootstrapRefresh);
+    sock.on('inventory:updated', onBootstrapRefresh);
+    sock.on('bnb:updated', onBootstrapRefresh);
+    sock.on('reservation:updated', onBootstrapRefresh);
+
+    return () => {
+      active = false;
+      window.clearInterval(healthTimer);
+      sock.off('order:created', onOrderCreated);
+      sock.off('order:updated', onOrderUpdated);
+      sock.off('order:modified', onOrderModified);
+      sock.off('order:settled', onOrderUpdated);
+      sock.off('order:bill_requested', onBillRequested);
+      sock.off('payment:completed', onPaymentCompleted);
+      sock.off('kitchen:ticket', onOrderUpdated);
+      sock.off('bar:ticket', onOrderUpdated);
+      sock.off('table:updated', onTableUpdated);
+      sock.off('permissions:updated', onPermissionsUpdated);
+      sock.off('menu:updated', onBootstrapRefresh);
+      sock.off('inventory:updated', onBootstrapRefresh);
+      sock.off('bnb:updated', onBootstrapRefresh);
+      sock.off('reservation:updated', onBootstrapRefresh);
+      disconnectPosSocket();
+    };
+  }, []);
+
+  // Load live public QR menu from the central local server when a guest scans a QR code over LAN Wi-Fi
+  useEffect(() => {
+    if (!customerQrMenuOpen || !serverHealth?.databaseReady) return;
+    let cancelled = false;
+    let tok = '';
+    try {
+      tok = new URLSearchParams(window.location.search).get('tok') || '';
+    } catch {
+      tok = '';
+    }
+    void fetchPublicQrMenu({
+      tableId: scannedTableCode || undefined,
+      token: tok || undefined,
+    }).then((data) => {
+      if (cancelled || !data.ok) return;
+      if (typeof data.restaurantName === 'string' && data.restaurantName.trim()) {
+        setRestaurantName(data.restaurantName);
+      }
+      if (typeof data.taxRate === 'number' && Number.isFinite(data.taxRate)) {
+        setTaxRate(data.taxRate);
+      }
+      if (Array.isArray(data.categories) && data.categories.length > 0) {
+        setCategories(data.categories as MenuCategory[]);
+      }
+      if (Array.isArray(data.products) && data.products.length > 0) {
+        setProducts(
+          data.products.map((p) => ({
+            id: p.id,
+            name: p.name,
+            description: p.description || '',
+            category: p.category as MenuCategory,
+            price: p.price,
+            available: p.available,
+            imageUrl: p.imageUrl || undefined,
+            imageKey: p.imageKey || 'svg_main',
+            prepMinutes: p.prepMinutes,
+            portionSize: p.portionSize || undefined,
+          }))
+        );
+      }
+      if (data.table) {
+        setTables((prev) => {
+          const exists = prev.some((t) => t.id === data.table!.id);
+          if (exists) {
+            return prev.map((t) =>
+              t.id === data.table!.id
+                ? { ...t, tableNumber: data.table!.tableNumber, area: data.table!.area as FloorArea, seats: data.table!.seats }
+                : t
+            );
+          }
+          return [
+            ...prev,
+            {
+              id: data.table!.id,
+              tableNumber: data.table!.tableNumber,
+              area: data.table!.area as FloorArea,
+              seats: data.table!.seats,
+              status: 'Available',
+              locationNote: data.table!.area,
+              x: 50,
+              y: 50,
+            },
+          ];
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [customerQrMenuOpen, scannedTableCode, serverHealth?.databaseReady]);
+
   // Monitor browser online/offline status & auto-flush queued writes on reconnect
   useEffect(() => {
     const onOnline = () => {
       setIsBrowserOnline(true);
+      void checkCentralServerHealth().then(setServerHealth);
       void handleFlushOfflineQueue();
     };
     const onOffline = () => setIsBrowserOnline(false);
@@ -2961,10 +3241,10 @@ export default function App() {
   }, [handleFlushOfflineQueue]);
 
   useEffect(() => {
-    if (cloudSyncActive && user && isBrowserOnline && pendingQueueCount > 0) {
+    if (isBrowserOnline && ((cloudSyncActive && user && pendingQueueCount > 0) || centralQueueCount > 0)) {
       void handleFlushOfflineQueue();
     }
-  }, [cloudSyncActive, handleFlushOfflineQueue, isBrowserOnline, pendingQueueCount, user]);
+  }, [centralQueueCount, cloudSyncActive, handleFlushOfflineQueue, isBrowserOnline, pendingQueueCount, user]);
 
   // Same-browser cross-tab single-session enforcement via localStorage event
   useEffect(() => {
@@ -3233,6 +3513,67 @@ export default function App() {
     }
   };
 
+  const handleCentralAuthenticated = useCallback(
+    (payload: { staff: StaffMember; adminAccessStore?: AdminAccessStore }) => {
+      if (payload.adminAccessStore) {
+        setAdminAccessStore(payload.adminAccessStore);
+        saveAdminAccessStore(payload.adminAccessStore);
+      }
+      refreshSocketSubscriptions(['tills', 'waiters', 'kitchen', 'bar', 'displays', 'inventory', 'reservations', 'admin']);
+      void flushCentralSyncQueue().then((res) => setCentralQueueCount(res.remaining));
+      void fetchCentralBootstrap().then((boot) => {
+        if (!boot) return;
+        if (Array.isArray(boot.staffList) && boot.staffList.length > 0) {
+          setStaffList((boot.staffList as StaffMember[]).map(normalizeStaffMember));
+        }
+        if (Array.isArray(boot.categories) && boot.categories.length > 0) {
+          setCategories(boot.categories as MenuCategory[]);
+        }
+        if (Array.isArray(boot.products) && boot.products.length > 0) {
+          setProducts(boot.products as Product[]);
+        }
+        if (Array.isArray(boot.suppliers) && boot.suppliers.length > 0) {
+          setSuppliers(boot.suppliers as Supplier[]);
+        }
+        if (Array.isArray(boot.ingredients) && boot.ingredients.length > 0) {
+          setIngredients(boot.ingredients as Ingredient[]);
+        }
+        if (Array.isArray(boot.recipes) && boot.recipes.length > 0) {
+          setRecipes(boot.recipes as Recipe[]);
+        }
+        if (Array.isArray(boot.areas) && boot.areas.length > 0) {
+          setAreas(boot.areas as FloorAreaConfig[]);
+        }
+        if (Array.isArray(boot.tables) && boot.tables.length > 0) {
+          setTables(boot.tables as RestaurantTable[]);
+        }
+        if (Array.isArray(boot.orders) && boot.orders.length > 0) {
+          setOrders((prev) => {
+            const pendingLocal = prev.filter(
+              (o) => (o.syncStatus ?? (o.synced ? 'Synced' : 'Pending')) === 'Pending'
+            );
+            const serverOrders = boot.orders as PosOrder[];
+            const serverIds = new Set(serverOrders.map((o) => o.id));
+            return [
+              ...pendingLocal.filter((o) => !serverIds.has(o.id)),
+              ...serverOrders,
+            ];
+          });
+        }
+        if (Array.isArray(boot.bookings)) {
+          setBookings(boot.bookings as TableBooking[]);
+        }
+        if (Array.isArray(boot.bnbRooms) && boot.bnbRooms.length > 0) {
+          setBnbRooms(boot.bnbRooms as BnbRoom[]);
+        }
+        if (Array.isArray(boot.cashUpRecords)) {
+          setCashUpRecords(boot.cashUpRecords as CashUpSubmission[]);
+        }
+      });
+    },
+    []
+  );
+
   const handleLockTerminal = () => {
     const leaving = currentStaffRef.current;
     if (leaving) {
@@ -3256,6 +3597,7 @@ export default function App() {
       firestoreSessionIdsRef.current.delete(safeId);
       void queueOrWrite('sessions', safeId, 'delete');
     }
+    void centralServerLogout().finally(() => refreshSocketSubscriptions(['displays']));
     localSessionIdRef.current = null;
     setCurrentStaff(null);
     setMobileCartOpen(false);
@@ -3825,6 +4167,24 @@ export default function App() {
         );
       }
     }
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `grv_${grvId}`,
+        method: 'POST',
+        path: '/inventory/grvs',
+        body: localGrv,
+      }).then((res) => {
+        if (res.synced) {
+          setGrvs((prev) =>
+            prev.map((g) =>
+              g.id === grvId ? { ...g, synced: true, syncStatus: 'Synced' } : g
+            )
+          );
+        } else if (res.queued) {
+          setCentralQueueCount((c) => c + 1);
+        }
+      });
+    }
     recordAuditLog({
       actionType: 'stock',
       summary: `GRV ${grvNumber} received from ${supplierName} (${boundedItems.length} item(s))`,
@@ -4022,6 +4382,14 @@ export default function App() {
     const created: RestaurantTable = { ...newTable, id: `table_${Date.now()}` };
     setTables((prev) => [...prev, created]);
     if (cloudSyncActive && user) await upsertTableInFirestore(user.uid, created);
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `tbl_add_${created.id}`,
+        method: 'POST',
+        path: '/tables',
+        body: created,
+      });
+    }
   };
 
   const handleAddTablesBatch = async (batch: Array<Omit<RestaurantTable, 'id'>>) => {
@@ -4035,6 +4403,16 @@ export default function App() {
     if (cloudSyncActive && user) {
       for (const created of createdList) {
         await upsertTableInFirestore(user.uid, created);
+      }
+    }
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      for (const created of createdList) {
+        void centralMutateOrQueue({
+          idempotencyKey: `tbl_add_${created.id}`,
+          method: 'POST',
+          path: '/tables',
+          body: created,
+        });
       }
     }
   };
@@ -4051,6 +4429,14 @@ export default function App() {
     const updated: RestaurantTable = { ...target, x, y, area };
     setTables((prev) => prev.map((t) => (t.id === tableId ? updated : t)));
     if (cloudSyncActive && user) await upsertTableInFirestore(user.uid, updated);
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `tbl_pos_${tableId}_${Date.now()}`,
+        method: 'PATCH',
+        path: `/tables/${encodeURIComponent(tableId)}`,
+        body: { x, y, area },
+      });
+    }
   };
 
   const handleUpdateTableStatus = async (
@@ -4103,6 +4489,14 @@ export default function App() {
     };
     setTables((prev) => prev.map((t) => (t.id === tableId ? updated : t)));
     if (cloudSyncActive && user) await upsertTableInFirestore(user.uid, updated);
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `tbl_upd_${tableId}_${Date.now()}`,
+        method: 'PATCH',
+        path: `/tables/${encodeURIComponent(tableId)}`,
+        body: updated,
+      });
+    }
   };
 
   const handleDeleteTable = async (tableId: string) => {
@@ -4114,6 +4508,13 @@ export default function App() {
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `workspaces/${user.uid}/tables/${tableId}`);
       }
+    }
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `tbl_del_${tableId}`,
+        method: 'DELETE',
+        path: `/tables/${encodeURIComponent(tableId)}`,
+      });
     }
   };
 
@@ -5262,6 +5663,39 @@ export default function App() {
       syncStatus: 'Pending',
     };
     setOrders((prev) => [created, ...prev]);
+    if (serverHealth?.databaseReady) {
+      let qrToken = '';
+      try {
+        qrToken = new URLSearchParams(window.location.search).get('tok') || '';
+      } catch {
+        qrToken = '';
+      }
+      void centralSubmitPublicQrOrder({
+        tableNumber: created.tableOrCustomer,
+        qrToken: qrToken || undefined,
+        customerName: created.customerName,
+        notes: created.notes,
+        tipPercent: created.tipPercent,
+        qrOrderMode: created.qrOrderMode,
+        clientMutationId: created.id,
+        items: created.items.map((it) => ({
+          productId: it.baseProductId || it.productId,
+          quantity: it.quantity,
+          optionsLabel: it.optionsLabel,
+          itemNote: it.itemNote,
+        })),
+      }).then((res) => {
+        if (res.ok && res.order) {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === created.id
+                ? { ...res.order!, synced: true, syncStatus: 'Synced' }
+                : o
+            )
+          );
+        }
+      });
+    }
     void deductRecipeStock(
       created.items.map((i) => ({
         productId: i.productId,
@@ -5742,6 +6176,21 @@ export default function App() {
         }
       }
 
+      if (serverHealth?.databaseReady || getCentralBearerToken()) {
+        const serverSync = await centralSyncOrderCreate(localOrder);
+        if (serverSync.synced) {
+          localOrder.synced = true;
+          localOrder.syncStatus = 'Synced';
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === orderId ? { ...o, synced: true, syncStatus: 'Synced' } : o
+            )
+          );
+        } else if (serverSync.queued) {
+          setCentralQueueCount((c) => c + 1);
+        }
+      }
+
       recordAuditLog({
         actionType: 'sale',
         summary: `Order #${orderNumber} (${orderType}) · ${safeTable} · ${effectivePaymentMethod}${discountAmount > 0 ? ` · Discount R${discountAmount.toFixed(2)}` : ''}`,
@@ -6180,6 +6629,22 @@ export default function App() {
         );
       }
     }
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralSyncOrderPatch(orderId, {
+        status,
+        ...(status === 'Completed' ? { kitchenStage: 'Ready' } : {}),
+      }).then((res) => {
+        if (res.synced) {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === orderId ? { ...o, synced: true, syncStatus: 'Synced' } : o
+            )
+          );
+        } else if (res.queued) {
+          setCentralQueueCount((c) => c + 1);
+        }
+      });
+    }
     if (status === 'Voided') {
       recordAuditLog({
         actionType: 'void',
@@ -6211,6 +6676,12 @@ export default function App() {
           : o
       )
     );
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralSyncOrderPatch(orderId, {
+        kitchenStage: stage,
+        ...(stage === 'Ready' ? { status: 'Completed' } : {}),
+      });
+    }
   };
 
   const handleSettleBarTab = async (orderId: string, method: 'Cash' | 'Card') => {
@@ -6239,6 +6710,12 @@ export default function App() {
           )
         );
       }
+    }
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralSyncOrderPatch(orderId, {
+        tabSettled: true,
+        paymentMethod: method,
+      });
     }
   };
 
@@ -6299,6 +6776,14 @@ export default function App() {
       setLocalPhotos((prev) => ({ ...prev, [id]: localPhotoDataUrl }));
     }
     setProducts((prev) => [...prev, { ...newProd, id, imageKey }]);
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `prod_add_${id}`,
+        method: 'POST',
+        path: '/menu/products',
+        body: { ...newProd, id, imageKey },
+      });
+    }
     if (cloudSyncActive && user) {
       const itemPath = `workspaces/${user.uid}/menuItems/${id}`;
       try {
@@ -6398,6 +6883,15 @@ export default function App() {
       )
     );
 
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `prod_upd_${productId}_${Date.now()}`,
+        method: 'PATCH',
+        path: `/menu/products/${encodeURIComponent(productId)}`,
+        body: updates,
+      });
+    }
+
     if (cloudSyncActive && user) {
       const itemPath = `workspaces/${user.uid}/menuItems/${productId}`;
       try {
@@ -6431,6 +6925,13 @@ export default function App() {
       prev.filter((c) => (c.baseProductId || c.productId.split('::')[0]) !== productId)
     );
     setProducts((prev) => prev.filter((p) => p.id !== productId));
+    if (serverHealth?.databaseReady || getCentralBearerToken()) {
+      void centralMutateOrQueue({
+        idempotencyKey: `prod_del_${productId}`,
+        method: 'DELETE',
+        path: `/menu/products/${encodeURIComponent(productId)}`,
+      });
+    }
     if (cloudSyncActive && user && firestoreItemIds.has(productId)) {
       try {
         await deleteDoc(doc(db, `workspaces/${user.uid}/menuItems/${productId}`));
@@ -6663,6 +7164,21 @@ export default function App() {
             onUpdateSettings={setQrSettings}
             onSubmitQrOrder={handleSubmitQrOrder}
             onSubmitFeedback={handleSubmitFeedback}
+            onRequestBill={async (orderId, _orderNumber, tableLabel) => {
+              const matchedTbl = tableLabel.split('·')[0].trim();
+              setTables((prev) =>
+                prev.map((t) =>
+                  t.activeOrderId === orderId ||
+                  t.tableNumber.toLowerCase() === matchedTbl.toLowerCase()
+                    ? { ...t, status: 'Pending Payment' }
+                    : t
+                )
+              );
+              if (serverHealth?.databaseReady) {
+                return centralRequestQrBill(orderId);
+              }
+              return { ok: true };
+            }}
             onExitStandalone={() => {
               setCustomerQrMenuOpen(false);
               setScannedTableCode(null);
@@ -6706,6 +7222,13 @@ export default function App() {
           isBrowserOnline={isBrowserOnline}
           deviceRole={deviceRole}
           onRestoreFullBackup={() => void reloadAllFromStorage()}
+          serverHealth={serverHealth}
+          onCentralAuthenticated={handleCentralAuthenticated}
+          migrationSnapshot={{
+            categories,
+            products: displayProducts,
+            orders,
+          }}
           license={license}
           licenseRegistry={licenseRegistry}
           licenseBlockedReason={
@@ -6781,6 +7304,9 @@ export default function App() {
           onUpdateAdminAccessStore={(next, auditSummary) => {
             setAdminAccessStore(next);
             saveAdminAccessStore(next);
+            if (serverHealth?.databaseReady || getCentralBearerToken()) {
+              void centralSyncAdminMatrix(next);
+            }
             if (cloudSyncActive && user) {
               void updateDoc(doc(db, `workspaces/${user.uid}`), {
                 adminAccessJson: JSON.stringify(next).slice(0, 32000),
@@ -7072,8 +7598,9 @@ export default function App() {
               })}
           </nav>
 
-          {/* Right Utilities: Sync Status + Reports + Notification Bell + User Pill */}
+          {/* Right Utilities: PWA Install + Sync Status + Reports + Notification Bell + User Pill */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+            <PWAInstallButton compact />
             {/* Compact ONLINE / OFFLINE Status Pill */}
             <div className="relative">
               <button
@@ -7101,17 +7628,17 @@ export default function App() {
                 )}
                 <span>
                   {!isBrowserOnline
-                    ? `OFFLINE${pendingOrdersCount > 0 ? ` (${pendingOrdersCount})` : ''}`
+                    ? `OFFLINE${pendingOrdersCount + centralQueueCount > 0 ? ` (${pendingOrdersCount + centralQueueCount})` : ''}`
                     : syncStatus === 'syncing'
-                      ? `SYNCING (${pendingQueueCount})`
-                      : `ONLINE${pendingOrdersCount > 0 ? ` · ${pendingOrdersCount} Pending` : ''}`}
+                      ? `SYNCING (${pendingQueueCount + centralQueueCount})`
+                      : `ONLINE${pendingOrdersCount + centralQueueCount > 0 ? ` · ${pendingOrdersCount + centralQueueCount} Pending` : ''}`}
                 </span>
               </button>
 
               {syncPopoverOpen && (
                 <div className="absolute right-0 mt-2 w-72 bg-[#F5EEDD] text-[#0B3D2E] border-2 border-[#C9A227] rounded-2xl shadow-2xl overflow-hidden z-50 p-3 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold">Connection &amp; Offline Storage</span>
+                    <span className="font-bold">Connection &amp; Local Server</span>
                     <button
                       type="button"
                       onClick={() => setSyncPopoverOpen(false)}
@@ -7125,9 +7652,20 @@ export default function App() {
                       <strong>Network:</strong>{' '}
                       {!isBrowserOnline
                         ? 'OFFLINE — Selling & saving locally (IndexedDB)'
-                        : cloudSyncActive
-                          ? 'ONLINE (Cloud + Local IndexedDB)'
-                          : 'ONLINE (Local IndexedDB active)'}
+                        : serverHealth?.databaseReady
+                          ? 'ONLINE (Local PostgreSQL + IndexedDB)'
+                          : cloudSyncActive
+                            ? 'ONLINE (Cloud + Local IndexedDB)'
+                            : 'ONLINE (Local Server + IndexedDB)'}
+                    </p>
+                    {serverHealth?.environmentLabel && (
+                      <p>
+                        <strong>Environment:</strong> {serverHealth.environmentLabel}
+                      </p>
+                    )}
+                    <p>
+                      <strong>Real-Time Socket.IO:</strong>{' '}
+                      {socketConnected ? 'Connected' : 'Reconnecting / Polling'}
                     </p>
                     <p>
                       <strong>Device Role:</strong> {deviceRole || 'Not configured'}
@@ -7137,15 +7675,18 @@ export default function App() {
                       {getDeviceModeMeta(deviceConfig.mode).shortLabel})
                     </p>
                     <p>
-                      <strong>Pending Orders:</strong> {pendingOrdersCount} · Queue: {pendingQueueCount}
+                      <strong>Pending Orders:</strong> {pendingOrdersCount} · Queue:{' '}
+                      {pendingQueueCount + centralQueueCount}
                     </p>
-                    <p className="font-mono text-[10px] text-[#6B6352] break-all">
-                      DB: {firebaseConfig.firestoreDatabaseId}
-                    </p>
+                    {serverHealth?.lanUrls && serverHealth.lanUrls.length > 0 && (
+                      <p className="font-mono text-[10px] text-[#0B3D2E] break-all">
+                        LAN: {serverHealth.lanUrls[0]}
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"
-                    disabled={!cloudSyncActive || !isBrowserOnline || isFlushingQueue}
+                    disabled={!isBrowserOnline || isFlushingQueue}
                     onClick={() => void handleFlushOfflineQueue()}
                     className="w-full min-h-[36px] rounded-xl bg-[#0B3D2E] disabled:opacity-50 text-[#C9A227] font-bold inline-flex items-center justify-center gap-1.5"
                   >
@@ -7383,6 +7924,23 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {liveEventToast && (
+        <div
+          role="status"
+          className="bg-[#0B3D2E] border-b border-[#C9A227] text-[#F5EEDD] px-4 py-2 text-xs font-bold flex items-center justify-between max-w-[1480px] mx-auto w-full"
+        >
+          <span className="text-[#C9A227]">{liveEventToast}</span>
+          <button
+            type="button"
+            onClick={() => setLiveEventToast('')}
+            aria-label="Dismiss notification"
+            className="p-1 text-[#F5EEDD]/80 hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {authError && (
         <div className="bg-[#C9A227] text-[#0B3D2E] px-4 py-2 text-xs font-bold flex items-center justify-between max-w-[1480px] mx-auto w-full">
@@ -7976,6 +8534,21 @@ export default function App() {
               onUpdateSettings={setQrSettings}
               onSubmitQrOrder={handleSubmitQrOrder}
               onSubmitFeedback={handleSubmitFeedback}
+              onRequestBill={async (orderId, _orderNumber, tableLabel) => {
+                const matchedTbl = tableLabel.split('·')[0].trim();
+                setTables((prev) =>
+                  prev.map((t) =>
+                    t.activeOrderId === orderId ||
+                    t.tableNumber.toLowerCase() === matchedTbl.toLowerCase()
+                      ? { ...t, status: 'Pending Payment' }
+                      : t
+                  )
+                );
+                if (serverHealth?.databaseReady) {
+                  return centralRequestQrBill(orderId);
+                }
+                return { ok: true };
+              }}
             />
           </div>
         )}
@@ -8016,6 +8589,14 @@ export default function App() {
                   withSyncMeta,
                   ...prev.filter((r) => r.id !== withSyncMeta.id),
                 ]);
+                if (serverHealth?.databaseReady || getCentralBearerToken()) {
+                  void centralMutateOrQueue({
+                    idempotencyKey: `cashup_${withSyncMeta.id}`,
+                    method: 'POST',
+                    path: '/cashups',
+                    body: withSyncMeta,
+                  });
+                }
                 const docId = sanitizeFirestoreId(withSyncMeta.id);
                 const exists = firestoreCashUpIdsRef.current.has(docId);
                 firestoreCashUpIdsRef.current.add(docId);

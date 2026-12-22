@@ -123,6 +123,7 @@ interface QrMenuViewProps {
     rememberPayload?: RememberedCustomerOrder
   ) => PosOrder | void;
   onSubmitFeedback?: (fb: Omit<CustomerFeedback, 'id' | 'createdAtIso'>) => void;
+  onRequestBill?: (orderId: string, orderNumber: string, tableLabel: string) => Promise<{ ok: boolean; error?: string }> | void;
   onExitStandalone?: () => void;
   bookings?: TableBooking[];
   reservationPolicy?: ReservationPolicyConfig;
@@ -199,6 +200,7 @@ export const QrMenuView: React.FC<QrMenuViewProps> = ({
   onUpdateSettings,
   onSubmitQrOrder,
   onSubmitFeedback,
+  onRequestBill,
   onExitStandalone,
   bookings = [],
   reservationPolicy,
@@ -278,6 +280,9 @@ export const QrMenuView: React.FC<QrMenuViewProps> = ({
   const [fbFoodRating, setFbFoodRating] = useState(5);
   const [fbComment, setFbComment] = useState('');
   const [fbSubmitted, setFbSubmitted] = useState(false);
+  const [billRequested, setBillRequested] = useState(false);
+  const [billRequestBusy, setBillRequestBusy] = useState(false);
+  const [billRequestError, setBillRequestError] = useState('');
 
   // Admin QR Pricing & Action feedback state
   const [selectedOverrideTable, setSelectedOverrideTable] = useState('');
@@ -845,6 +850,8 @@ export const QrMenuView: React.FC<QrMenuViewProps> = ({
     });
     setFbSubmitted(false);
     setFbComment('');
+    setBillRequested(false);
+    setBillRequestError('');
     setCart([]);
     setOrderQuickChoices([]);
     setOrderCustomNote('');
@@ -1792,6 +1799,50 @@ export const QrMenuView: React.FC<QrMenuViewProps> = ({
                       {livePlacedOrder.etaUpdatedBy && (
                         <span className="px-2 py-0.5 rounded bg-black/20 text-white font-semibold">
                           ETA updated by {livePlacedOrder.etaUpdatedBy}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {onRequestBill && lastPlacedOrderMeta && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={billRequested || billRequestBusy}
+                        onClick={async () => {
+                          setBillRequestError('');
+                          setBillRequestBusy(true);
+                          try {
+                            const res = await onRequestBill(
+                              lastPlacedOrderMeta.orderId,
+                              lastPlacedOrderMeta.orderNumber,
+                              lastPlacedOrderMeta.tableLabel
+                            );
+                            if (res && !res.ok) {
+                              setBillRequestError(res.error || 'Could not notify waiter yet.');
+                            } else {
+                              setBillRequested(true);
+                            }
+                          } finally {
+                            setBillRequestBusy(false);
+                          }
+                        }}
+                        className={`min-h-[38px] px-4 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors ${
+                          billRequested
+                            ? 'bg-white/25 text-white cursor-default'
+                            : 'bg-[#0B3D2E] hover:bg-[#114D3A] text-[#C9A227]'
+                        }`}
+                      >
+                        <Banknote className="w-4 h-4" />
+                        {billRequested
+                          ? 'Bill Requested — Waiter Notified'
+                          : billRequestBusy
+                            ? 'Requesting Bill...'
+                            : 'Request Bill'}
+                      </button>
+                      {billRequestError && (
+                        <span className="text-[11px] font-semibold text-[#FEF2F2]">
+                          {billRequestError}
                         </span>
                       )}
                     </div>

@@ -1,9 +1,18 @@
+import 'dotenv/config';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tryResolveOptionalAuth } from './server/auth';
+import { startBackupScheduler, stopBackupScheduler } from './server/backup';
+import { validateServerConfiguration } from './server/config';
+import { checkPostgresConnection, closeDatabase, getDatabaseStatus, handlePrismaError } from './server/db';
+import { createOperationsApiRouter } from './server/routes/operationsApi';
+import { createPosApiRouter } from './server/routes/posApi';
+import { attachSocketServer } from './server/socket';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -136,9 +145,41 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '6mb' }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 
+  const httpServer = http.createServer(app);
+  attachSocketServer(httpServer);
+
+  const startupConfig = validateServerConfiguration({ forceRefresh: true });
+  console.log(`[Config] Environment: ${startupConfig.environmentLabel}`);
+  for (const issue of startupConfig.issues) {
+    console.warn(`[Config] Issue: ${issue}`);
+  }
+  for (const warning of startupConfig.warnings) {
+    console.log(`[Config] Note: ${warning}`);
+  }
+
+  const dbConnected = await checkPostgresConnection();
+  console.log(
+    dbConnected
+      ? '[DB] Connected to PostgreSQL central database.'
+      : startupConfig.runtimeMode === 'ai_studio_preview'
+        ? '[DB] Google AI Studio Preview Mode active (IndexedDB offline-first; Windows PostgreSQL not needed here).'
+        : '[DB] PostgreSQL not connected yet (running in local offline-compatible mode until configured).'
+  );
+  if (dbConnected) {
+    startBackupScheduler();
+  }
+
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, revision: bundleRevision, connectedDisplays: sseClients.length });
+    res.json({
+      ok: true,
+      revision: bundleRevision,
+      connectedDisplays: sseClients.length,
+      databaseConnected: dbConnected,
+    });
   });
+
+  app.use('/api/v1', createPosApiRouter(PORT));
+  app.use('/api/v1', createOperationsApiRouter());
 
   /* ---------------- Reservation Payment & Notification APIs ---------------- */
 
@@ -505,9 +546,16 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/displays/state', (req: Request, res: Response) => {
+  app.post('/api/displays/state', async (req: Request, res: Response) => {
+    if (getDatabaseStatus().connected) {
+      const authCtx = await tryResolveOptionalAuth(req);
+      if (!authCtx) {
+        res.status(401).json({ ok: false, error: 'Staff authentication required to update displays.' });
+        return;
+      }
+    }
     const incoming = req.body;
-    if (!incoming || typeof incoming !== 'object') {
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
       res.status(400).json({ error: 'Invalid display payload' });
       return;
     }
@@ -587,11 +635,75 @@ async function startServer(): Promise<void> {
   });
 
   if (!isProduction) {
+    const disableHmr =
+      process.env.DISABLE_HMR === 'true' ||
+      Boolean(process.env.K_SERVICE) ||
+      startupConfig.runtimeMode === 'ai_studio_preview';
+    if (disableHmr) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: disableHmr ? false : undefined,
+        hmr: disableHmr ? false : { server: httpServer, path: '/__vite_hmr' },
+        watch: disableHmr ? null : undefined,
+      },
       appType: 'spa',
     });
+
+    if (disableHmr) {
+      app.get('/@vite/client', (_req: Request, res: Response) => {
+        res.type('application/javascript');
+        res.send(`
+const sheetsMap = new Map();
+function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+class ErrorOverlay {}
+export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle };
+`);
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -606,9 +718,21 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    handlePrismaError(err, res, 'Unexpected server error.');
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NPS SUMMERBREEZE POS listening on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = () => {
+    stopBackupScheduler();
+    void closeDatabase().finally(() => process.exit(0));
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 void startServer();

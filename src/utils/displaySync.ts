@@ -2,6 +2,7 @@ import {
   StaffRole,
   UniversalDisplaySyncBundle,
 } from '../types/pos';
+import { getCentralBearerToken } from './centralServerClient';
 
 export const UNIVERSAL_DISPLAY_STORAGE_KEY = 'nps_summerbreeze_universal_display_bundle_v1';
 export const UNIVERSAL_DISPLAY_CHANNEL = 'nps_summerbreeze_universal_display_channel_v1';
@@ -84,9 +85,13 @@ export async function pushDisplayBundleServer(
 ): Promise<boolean> {
   if (typeof fetch !== 'function') return false;
   try {
+    const token = getCentralBearerToken();
     const res = await fetch('/api/displays/state', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify(bundle),
     });
     return res.ok;

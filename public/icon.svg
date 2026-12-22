@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0B3D2E" />
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="none" stroke="#C9A227" stroke-width="14" />
+  <circle cx="256" cy="212" r="96" fill="#134D3A" stroke="#C9A227" stroke-width="10" />
+  <text x="256" y="236" text-anchor="middle" font-family="Georgia, serif" font-size="88" font-weight="bold" fill="#F5EEDD">NPS</text>
+  <text x="256" y="376" text-anchor="middle" font-family="Arial, sans-serif" font-size="40" font-weight="bold" letter-spacing="4" fill="#E5C76B">SUMMERBREEZE</text>
+  <text x="256" y="424" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" font-weight="bold" letter-spacing="6" fill="#F5EEDD">POS SYSTEM</text>
+</svg>

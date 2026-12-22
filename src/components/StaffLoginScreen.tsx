@@ -36,6 +36,11 @@ import {
   readAdminAccessStore,
 } from '../utils/adminAccessControl';
 import { DeveloperConsoleModal } from './DeveloperConsoleModal';
+import { PWAInstallButton } from './PWAInstallButton';
+import {
+  CentralServerHealth,
+  centralServerLogin,
+} from '../utils/centralServerClient';
 import {
   DEFAULT_SUPPORT_DETAILS,
   normalizeSafeUrl,
@@ -109,6 +114,16 @@ interface StaffLoginScreenProps {
   isBrowserOnline?: boolean;
   deviceRole?: DeviceRoleType | null;
   onRestoreFullBackup?: () => void;
+  serverHealth?: CentralServerHealth | null;
+  onCentralAuthenticated?: (payload: {
+    staff: StaffMember;
+    adminAccessStore?: AdminAccessStore;
+  }) => void;
+  migrationSnapshot?: {
+    categories: string[];
+    products: import('../types/pos').Product[];
+    orders: import('../types/pos').PosOrder[];
+  };
 }
 
 type LoginTab = 'pin' | 'cloud' | 'forgot';
@@ -163,6 +178,9 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
   isBrowserOnline = true,
   deviceRole,
   onRestoreFullBackup,
+  serverHealth,
+  onCentralAuthenticated,
+  migrationSnapshot,
 }) => {
   const support = supportDetails ?? DEFAULT_SUPPORT_DETAILS;
   const safeWebsiteUrl = normalizeSafeUrl(support.website);
@@ -241,7 +259,7 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
   }, []);
 
   const attemptLogin = useCallback(
-    (candidatePin: string, candidateUsername?: string) => {
+    async (candidatePin: string, candidateUsername?: string) => {
       const cleanUser = (candidateUsername ?? username).trim();
       if (!cleanUser) {
         setError('Enter your username first before entering your PIN.');
@@ -249,6 +267,59 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
         return;
       }
 
+      // 1. Try Central Local Server (PostgreSQL + backend RBAC + scrypt) when database is connected
+      if (serverHealth?.databaseReady) {
+        const serverAuth = await centralServerLogin({
+          username: cleanUser,
+          pin: candidatePin,
+          deviceId: deviceConfig?.deviceId || 'local_terminal',
+          deviceName: deviceConfig?.deviceName || deviceLabel || 'POS Terminal',
+          deviceRole: deviceRole || undefined,
+        });
+
+        if (serverAuth.ok && serverAuth.staff) {
+          if (serverAuth.staff.role === 'Admin' || serverAuth.staff.role === 'Manager' || serverAuth.staff.role === 'Supervisor') {
+            const effAdmin = getEffectiveAdminAccess(
+              serverAuth.adminAccessStore ?? adminAccessStore ?? readAdminAccessStore(),
+              serverAuth.staff
+            );
+            if (effAdmin && !effAdmin.enabled) {
+              setError(
+                `Account "${serverAuth.staff.name}" is currently deactivated. Please contact your system administrator.`
+              );
+              setPin('');
+              return;
+            }
+          }
+          if (
+            licenseBlockedReason &&
+            serverAuth.staff.role !== 'Admin' &&
+            serverAuth.staff.role !== 'Manager'
+          ) {
+            setError(
+              `${licenseBlockedReason} New shifts are blocked — contact your software provider to renew the license. No data has been deleted.`
+            );
+            setPin('');
+            return;
+          }
+          setError('');
+          setPin('');
+          onCentralAuthenticated?.({
+            staff: serverAuth.staff,
+            adminAccessStore: serverAuth.adminAccessStore,
+          });
+          onLoginSuccess(serverAuth.staff);
+          return;
+        }
+
+        if (!serverAuth.databaseUnavailable) {
+          setError(serverAuth.error || 'Incorrect username or PIN on central server.');
+          setPin('');
+          return;
+        }
+      }
+
+      // 2. Offline / Preview Fallback against local IndexedDB staff store
       const candidateHash = hashStaffPin(candidatePin);
       const userMatches = staffList.filter(
         (s) => s.name.trim().toLowerCase() === cleanUser.toLowerCase()
@@ -314,7 +385,18 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
       setError(`Incorrect PIN for "${activeMatches[0].name}". Please check your 4-digit PIN and try again.`);
       setPin('');
     },
-    [adminAccessStore, licenseBlockedReason, onLoginSuccess, staffList, username]
+    [
+      adminAccessStore,
+      deviceConfig,
+      deviceLabel,
+      deviceRole,
+      licenseBlockedReason,
+      onCentralAuthenticated,
+      onLoginSuccess,
+      serverHealth?.databaseReady,
+      staffList,
+      username,
+    ]
   );
 
   const handleDigit = useCallback(
@@ -440,8 +522,24 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
               {deviceLabel}
             </span>
           )}
+          {serverHealth?.ok && (
+            <span
+              className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold whitespace-nowrap ${
+                serverHealth.databaseReady
+                  ? 'bg-emerald-950/75 border-emerald-400/50 text-emerald-200'
+                  : 'bg-[#072A1F]/80 border-[#C9A227]/45 text-[#C9A227]'
+              }`}
+            >
+              {serverHealth.databaseReady
+                ? 'PostgreSQL Ready'
+                : serverHealth.runtimeMode === 'ai_studio_preview'
+                  ? 'AI Studio Preview'
+                  : 'Local Server'}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="flex items-center gap-2 ml-auto flex-wrap">
+          <PWAInstallButton compact />
           {onOpenCustomerTableMap && (
             <button
               type="button"
@@ -932,6 +1030,7 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
             onAddStaff={onAddStaff}
             onUpdateStaff={onUpdateStaff}
             onRestoreFullBackup={onRestoreFullBackup}
+            migrationSnapshot={migrationSnapshot}
           />
         )}
     </div>

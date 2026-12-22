@@ -1,0 +1,628 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "windows"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model StaffUser {
+  id               String          @id @default(cuid())
+  name             String          @unique
+  title            String?
+  role             String
+  department       String?
+  permissionsJson  Json            @default("[]")
+  pinHash          String
+  passwordHash     String?
+  active           Boolean         @default(true)
+  clockedIn        Boolean         @default(false)
+  lastClockInAt    DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  sessions         StaffSession[]
+  loginHistory     LoginHistory[]
+}
+
+model StaffSession {
+  id          String    @id @default(cuid())
+  tokenHash   String    @unique
+  staffId     String
+  staff       StaffUser @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  deviceId    String
+  deviceName  String
+  deviceRole  String?
+  ipAddress   String?
+  userAgent   String?
+  loginAt     DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+
+  @@index([staffId])
+  @@index([expiresAt])
+}
+
+model LoginHistory {
+  id          String     @id @default(cuid())
+  staffId     String?
+  staff       StaffUser? @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  staffName   String
+  role        String
+  deviceId    String
+  deviceName  String
+  authMethod  String
+  success     Boolean
+  reason      String?
+  ipAddress   String?
+  createdAt   DateTime   @default(now())
+
+  @@index([createdAt])
+  @@index([staffId])
+}
+
+model AdminPermissionMatrix {
+  staffId    String   @id
+  staffName  String
+  enabled    Boolean  @default(true)
+  matrixJson Json
+  updatedBy  String
+  updatedAt  DateTime @updatedAt
+}
+
+model DeviceTerminal {
+  deviceId      String   @id
+  deviceName    String
+  deviceRole    String?
+  deviceMode    String   @default("unrestricted")
+  lockedBy      String   @default("System")
+  lastStaffName String?
+  lastSeenAt    DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model MenuCategory {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  name           String
+  description    String   @default("")
+  categoryName   String
+  price          Float
+  available      Boolean  @default(true)
+  barcode        String?  @unique
+  comboItemsJson Json?
+  imageUrl       String?
+  imageKey       String   @default("custom")
+  prepMinutes    Int      @default(10)
+  portionSize    String?
+  portionsYield  Int?
+  isCustom       Boolean  @default(false)
+  routingTarget  String?  // "kitchen" | "bar" | "both" | null (auto)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([categoryName])
+}
+
+model MenuSpecial {
+  id            String   @id @default(cuid())
+  title         String
+  subtitle      String   @default("")
+  badge         String   @default("Special")
+  productId     String?
+  price         Float
+  originalPrice Float?
+  imageUrl      String?
+  imageKey      String?
+  category      String
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+}
+
+model Supplier {
+  id          String       @id @default(cuid())
+  name        String
+  contactName String       @default("")
+  phone       String       @default("")
+  email       String       @default("")
+  address     String       @default("")
+  ingredients Ingredient[]
+  grvs        GrvRecord[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Ingredient {
+  id                String          @id @default(cuid())
+  name              String
+  description       String          @default("")
+  category          String
+  baseUnit          String
+  stockQty          Float           @default(0)
+  lowStockThreshold Float           @default(0)
+  costPerUnit       Float           @default(0)
+  supplierId        String
+  supplier          Supplier?       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  movements         StockMovement[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([supplierId])
+}
+
+model Recipe {
+  id          String   @id @default(cuid())
+  productId   String   @unique
+  productName String
+  itemsJson   Json     @default("[]")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model StockMovement {
+  id            String     @id @default(cuid())
+  ingredientId  String
+  ingredient    Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  movementType  String     // sale_deduction | grv_receive | wastage | adjustment | supplier_return | order_void_restore
+  quantityDelta Float
+  unit          String
+  referenceType String?    // order | grv | wastage | return | manual
+  referenceId   String?
+  performedBy   String
+  notes         String?
+  createdAt     DateTime   @default(now())
+
+  @@index([ingredientId])
+  @@index([referenceType, referenceId])
+}
+
+model GrvRecord {
+  id            String    @id @default(cuid())
+  grvNumber     String    @unique
+  supplierId    String
+  supplier      Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  supplierName  String
+  invoiceNumber String    @default("")
+  receivedDate  String
+  notes         String    @default("")
+  itemsJson     Json      @default("[]")
+  totalCost     Float
+  createdAt     DateTime  @default(now())
+
+  @@index([supplierId])
+}
+
+model GoodsReturn {
+  id           String   @id @default(cuid())
+  returnNumber String   @unique
+  supplierId   String
+  supplierName String
+  grvNumber    String?
+  reason       String
+  returnedBy   String
+  itemsJson    Json     @default("[]")
+  totalCredit  Float
+  createdAt    DateTime @default(now())
+}
+
+model StockRequest {
+  id            String   @id @default(cuid())
+  department    String
+  requestedBy   String
+  ingredientId  String
+  ingredientName String
+  quantity      Float
+  unit          String
+  notes         String   @default("")
+  status        String   @default("Pending")
+  estimatedCost Float?
+  createdAt     DateTime @default(now())
+}
+
+model WastageEntry {
+  id             String   @id @default(cuid())
+  ingredientId   String
+  ingredientName String
+  quantity       Float
+  unit           String
+  randLoss       Float
+  reason         String
+  reportedBy     String
+  createdAt      DateTime @default(now())
+}
+
+model FloorArea {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  subtitle   String   @default("")
+  iconKey    String?
+  boundsJson Json
+  createdAt  DateTime @default(now())
+}
+
+model RestaurantTable {
+  id               String    @id @default(cuid())
+  tableNumber      String    @unique
+  areaName         String
+  seats            Int
+  status           String    @default("Available")
+  locationNote     String    @default("")
+  photoUrl         String?
+  waiterName       String?
+  x                Float     @default(50)
+  y                Float     @default(50)
+  occupiedSinceAt  DateTime?
+  activeOrderId    String?
+  activeOrderTotal Float?
+  qrToken          String    @unique
+  updatedAt        DateTime  @updatedAt
+
+  @@index([areaName])
+}
+
+model PosOrder {
+  id                   String               @id @default(cuid())
+  clientMutationId     String?              @unique
+  orderNumber          String
+  tableId              String?
+  tableOrCustomer      String
+  orderType            String
+  paymentMethod        String
+  status               String               @default("Preparing")
+  kitchenStage         String               @default("New")
+  tabSettled           Boolean              @default(false)
+  isOpenTab            Boolean              @default(false)
+  settlementMode       String?
+  currentRound         Int                  @default(1)
+  customerApproved     Boolean              @default(false)
+  approvedAt           DateTime?
+  bookingId            String?
+  waiterName           String?
+  cashierName          String?
+  handoverHistoryJson  Json?
+  itemsJson            Json                 @default("[]")
+  subtotal             Float
+  discount             Float                @default(0)
+  tax                  Float                @default(0)
+  total                Float
+  notes                String               @default("")
+  quickChoicesJson     Json?
+  roomServiceJson      Json?
+  cashTendered         Float?
+  splitCashAmount      Float?
+  splitCardAmount      Float?
+  depositDeducted      Float?
+  depositPaid          Float?
+  balanceDue           Float?
+  tipAmount            Float                @default(0)
+  tipPercent           Float?
+  tipType              String?
+  tipRecipient         String?
+  splitEntriesJson     Json?
+  feedbackSubmitted    Boolean              @default(false)
+  feedbackId           String?
+  customerName         String?
+  customerPhone        String?
+  deliveryAddress      String?
+  deliveryArea         String?
+  deliveryFee          Float?
+  appFee               Float?
+  deliveryStatus       String?
+  driverJson           Json?
+  etaMinutes           Int?
+  estimatedMinutes     Int?
+  estimatedReadyAt     DateTime?
+  etaUpdatedAt         DateTime?
+  etaUpdatedBy         String?
+  sentToKitchen        Boolean              @default(false)
+  sentToBar            Boolean              @default(false)
+  sentToRoomService    Boolean              @default(false)
+  sentAt               DateTime?
+  roomId               String?
+  roomNumber           String?
+  qrOrderMode          String?
+  stockDeducted        Boolean              @default(false)
+  deviceId             String?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  payments             PaymentTransaction[]
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([tableOrCustomer])
+}
+
+model PaymentTransaction {
+  id                 String    @id @default(cuid())
+  idempotencyKey     String    @unique
+  orderId            String?
+  order              PosOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  bookingId          String?
+  roomId             String?
+  amount             Float
+  tipAmount          Float     @default(0)
+  cashTendered       Float?
+  cardAmount         Float?
+  method             String
+  provider           String    @default("local_pos") // local_pos | payfast | manual_staff
+  providerRef        String?
+  status             String    @default("completed") // pending | completed | failed | refunded
+  verifiedServerSide Boolean   @default(true)
+  refundOfId         String?
+  authorizedBy       String?
+  reason             String?
+  rawPayloadJson     Json?
+  createdAt          DateTime  @default(now())
+
+  @@index([orderId])
+  @@index([bookingId])
+  @@index([createdAt])
+}
+
+model TableBooking {
+  id               String    @id @default(cuid())
+  referenceCode    String?   @unique
+  channel          String    @default("staff")
+  tableId          String
+  tableNumber      String
+  area             String
+  customerName     String
+  phone            String
+  email            String?
+  bookingDate      String
+  bookingTime      String
+  durationMinutes  Int       @default(120)
+  bufferMinutes    Int       @default(15)
+  partySize        Int
+  bookedBy         String?
+  notes            String?
+  internalNotes    String?
+  depositRequired  Float     @default(0)
+  depositPaid      Float     @default(0)
+  depositApplied   Boolean   @default(false)
+  paymentStatus    String    @default("not_required")
+  paymentReference String?
+  paymentProvider  String?
+  holdExpiresAt    DateTime?
+  status           String    @default("Reserved")
+  metaJson         Json?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([bookingDate, tableId])
+  @@index([status])
+}
+
+model TableHold {
+  slotKey     String    @id
+  tableId     String
+  bookingDate String
+  bookingTime String
+  bookingId   String
+  status      String    // pending_payment | active
+  expiresAt   DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([bookingDate, tableId])
+}
+
+model BnbRoom {
+  id               String   @id @default(cuid())
+  roomNumber       String   @unique
+  name             String
+  ratePerNight     Float
+  capacity         Int?
+  beds             String?
+  photoUrl         String?
+  status           String   @default("Vacant")
+  guestName        String?
+  guestPhone       String?
+  guestCount       Int?
+  checkInDate      String?
+  checkOutDate     String?
+  nights           Int      @default(1)
+  depositPaid      Float    @default(0)
+  notes            String?
+  tipAmount        Float?
+  tipType          String?
+  tipRecipient     String?
+  splitEntriesJson Json?
+  folioChargesJson Json     @default("[]")
+  housekeepingJson Json?
+  updatedAt        DateTime @updatedAt
+}
+
+model CustomerFeedback {
+  id              String   @id @default(cuid())
+  orderId         String
+  orderNumber     String
+  tableOrCustomer String
+  staffId         String?
+  staffName       String
+  staffRole       String?
+  serviceRating   Int
+  foodRating      Int
+  comment         String   @default("")
+  createdAt       DateTime @default(now())
+}
+
+model CashUpSubmission {
+  id              String    @id @default(cuid())
+  businessDate    String
+  department      String
+  staffName       String
+  staffRole       String
+  supervisorName  String
+  managerName     String
+  shiftLabel      String
+  shiftStartTime  String
+  shiftEndTime    String
+  expectedJson    Json
+  countedJson     Json
+  differencesJson Json
+  payouts         Float     @default(0)
+  notes           String    @default("")
+  status          String    @default("Pending")
+  submittedAt     DateTime  @default(now())
+  clearedBy       String?
+  clearedAt       DateTime?
+
+  @@index([businessDate])
+}
+
+model EndDayLock {
+  businessDate   String   @id
+  lockedBy       String
+  lockedAt       DateTime @default(now())
+  grandTotalJson Json
+}
+
+model HrClockEntry {
+  id            String    @id @default(cuid())
+  staffId       String
+  staffName     String
+  role          String
+  clockInAt     DateTime
+  clockOutAt    DateTime?
+  overtimeHours Float?
+}
+
+model HrRosterShift {
+  id             String  @id @default(cuid())
+  staffId        String
+  staffName      String
+  role           String
+  shiftDate      String
+  startTime      String
+  endTime        String
+  station        String
+  scheduledHours Float
+  overtimeHours  Float   @default(0)
+  notes          String?
+}
+
+model HrContract {
+  id            String  @id @default(cuid())
+  staffId       String
+  staffName     String
+  role          String
+  contractType  String
+  hourlyRate    Float
+  monthlySalary Float
+  weeklyHours   Float
+  startDate     String
+  status        String  @default("Active")
+  notes         String?
+}
+
+model HrLeaveRequest {
+  id        String   @id @default(cuid())
+  staffId   String
+  staffName String
+  leaveType String
+  startDate String
+  endDate   String
+  days      Float
+  reason    String
+  status    String   @default("Pending")
+  createdAt DateTime @default(now())
+}
+
+model HrGrievance {
+  id              String   @id @default(cuid())
+  staffId         String
+  staffName       String
+  category        String
+  priority        String   @default("Standard")
+  description     String
+  status          String   @default("Open")
+  resolutionNotes String?
+  loggedBy        String
+  createdAt       DateTime @default(now())
+}
+
+model HrWarning {
+  id         String   @id @default(cuid())
+  staffId    String
+  staffName  String
+  role       String
+  level      String
+  reason     String
+  actionPlan String?
+  issuedDate String
+  expiryDate String?
+  issuedBy   String
+  status     String   @default("Active")
+  createdAt  DateTime @default(now())
+}
+
+model HrPayrollRecord {
+  id            String    @id @default(cuid())
+  staffId       String
+  staffName     String
+  role          String
+  periodLabel   String
+  hoursWorked   Float
+  overtimeHours Float     @default(0)
+  hourlyRate    Float
+  grossPay      Float
+  deductions    Float     @default(0)
+  netPay        Float
+  status        String    @default("Draft")
+  paidAt        DateTime?
+}
+
+model PinResetRequest {
+  id        String   @id @default(cuid())
+  username  String
+  note      String?
+  status    String   @default("Pending")
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actionType String
+  actorName  String
+  actorRole  String
+  approvedBy String?
+  deviceId   String
+  deviceName String
+  deviceMode String
+  summary    String
+  amount     Float?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actionType])
+}
+
+model SystemSetting {
+  key       String   @id
+  valueJson Json
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+model BackupHistory {
+  id             String   @id @default(cuid())
+  filename       String
+  filePath       String
+  sizeBytes      Int
+  checksumSha256 String
+  verified       Boolean  @default(true)
+  triggerType    String   @default("manual") // manual | scheduled | pre_restore
+  createdBy      String
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+}

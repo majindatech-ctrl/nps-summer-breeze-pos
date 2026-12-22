@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+backups/
+*.dump
+*.dump.sha256
+nps-summerbreeze-*.sql
+nps-summerbreeze-*.json
